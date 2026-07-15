@@ -2,6 +2,8 @@ import {notFound} from "next/navigation";
 import Image from "next/image";
 import BookEvent from "@/components/BookEvent";
 import {IEvent} from "@/database";
+import Booking from "@/database/booking.model";
+import connectDB from "@/lib/mongodb";
 import {getSimilarEventsBySlug} from "@/lib/actions/event.actions";
 import EventCard from "@/components/EventCard";
 
@@ -41,6 +43,7 @@ const EventDetailsPage = async ({
     const request = await fetch(`${BASE_URL}/api/events/${slug}`);
     const {
         event: {
+            _id,
             description,
             image,
             overview,
@@ -57,7 +60,11 @@ const EventDetailsPage = async ({
 
     if (!description) return notFound();
 
-    const bookings = 10;
+    await connectDB();
+
+    const bookings = await Booking.countDocuments({
+        eventId: _id,
+    });
 
     const similarEvents: IEvent[] = await getSimilarEventsBySlug(slug);
 
@@ -105,7 +112,7 @@ const EventDetailsPage = async ({
                             <p className="text-sm">Be the first to book your spot</p>
                         )
                         }
-                        <BookEvent />
+                        <BookEvent eventId={String(_id)} />
                     </div>
                 </aside>
             </div>

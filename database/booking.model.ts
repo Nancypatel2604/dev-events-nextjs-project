@@ -7,6 +7,7 @@ import Event from "./event.model";
  */
 export interface IBooking extends Document {
     eventId: Types.ObjectId;
+    name: string;
     email: string;
     createdAt: Date;
     updatedAt: Date;
@@ -24,6 +25,11 @@ const BookingSchema = new Schema<IBooking>(
             // Index eventId so bookings for a given event resolve quickly.
             index: true,
         },
+        name: {
+            type: String,
+            required: [true, "Name is required"],
+            trim: true,
+        },
         email: {
             type: String,
             required: [true, "Email is required"],
@@ -36,6 +42,11 @@ const BookingSchema = new Schema<IBooking>(
     // Automatically manage createdAt / updatedAt timestamps.
     { timestamps: true }
 );
+
+// A user (identified by email) may book a given event only once.
+// This compound unique index enforces that rule at the database level,
+// complementing the application-level duplicate check in the API route.
+BookingSchema.index({ eventId: 1, email: 1 }, { unique: true });
 
 // Mongoose 9 pre-save hooks receive no `next` callback: throw to abort,
 // resolve to continue (async hooks are awaited automatically).

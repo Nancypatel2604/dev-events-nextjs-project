@@ -12,6 +12,7 @@ const Navbar = () => {
                 <ul>
                     <Link href="/">Home</Link>
                     <Link href="/">Events</Link>
+                    <Link href="/bookings">Bookings</Link>
                     <Link href="/">Create Event</Link>
                 </ul>
             </nav>
