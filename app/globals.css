@@ -117,7 +117,8 @@
   }
 
   body {
-    @apply bg-background text-foreground;
+    @apply bg-slate-950 text-white;
+    /* Or bg-white text-slate-900 if using a light theme */
   }
 
   main {

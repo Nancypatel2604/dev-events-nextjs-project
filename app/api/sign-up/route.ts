@@ -1,7 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
-import bcrypt from "bcryptjs";
-import connectDB from "@/database/mongoose";
-import User from "@/database/User";
+import { NextRequest, NextResponse } from 'next/server';
+import bcrypt from 'bcryptjs';
+import connectDB from '@/database/mongoose';
+import User from '@/database/User';
 
 export async function POST(req: NextRequest) {
     try {
@@ -9,64 +9,47 @@ export async function POST(req: NextRequest) {
 
         const { username, email, password } = await req.json();
 
-        if (!username || !email || !password) {
+        // 1. Check if username or email already exists
+        const existingUserByUsername = await User.findOne({ username });
+        if (existingUserByUsername) {
             return NextResponse.json(
-                {
-                    success: false,
-                    message: "All fields are required",
-                },
+                { success: false, message: 'Username is already taken' },
                 { status: 400 }
             );
         }
 
-        // Check existing user
-        const existingUser = await User.findOne({
-            $or: [
-                { email },
-                { username }
-            ],
-        });
-
-        if (existingUser) {
+        const existingUserByEmail = await User.findOne({ email });
+        if (existingUserByEmail) {
             return NextResponse.json(
-                {
-                    success: false,
-                    message: "User already exists",
-                },
-                { status: 409 }
+                { success: false, message: 'Email is already registered' },
+                { status: 400 }
             );
         }
 
-        // Hash password
+        // 2. Hash the password before saving
         const hashedPassword = await bcrypt.hash(password, 10);
 
-        // Create user
-        const user = await User.create({
-            username,
-            email,
+        // 3. Save new user to MongoDB
+        const newUser = new User({
+            username: username.toLowerCase(),
+            email: email.toLowerCase(),
             password: hashedPassword,
+            isVerified: true, // Set to false if using email verification codes
         });
+
+        await newUser.save();
 
         return NextResponse.json(
             {
                 success: true,
-                message: "Account created successfully",
-                user: {
-                    id: user._id,
-                    username: user.username,
-                    email: user.email,
-                },
+                message: 'User registered successfully!',
             },
             { status: 201 }
         );
     } catch (error) {
-        console.error("SIGN UP ERROR:", error);
-
+        console.error('SIGN UP ERROR:', error);
         return NextResponse.json(
-            {
-                success: false,
-                message: "Sign up failed",
-            },
+            { success: false, message: 'Error registering user' },
             { status: 500 }
         );
     }
