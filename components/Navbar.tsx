@@ -5,10 +5,15 @@ const Navbar = () => {
     return (
         <header>
             <nav>
-                <link href="/" className="logo">
-                    <Image src="/icons/logo.png" alt="Logo" width={24} height={24} />
+                <Link href="/" className="logo flex items-center gap-2">
+                    <Image
+                        src="/icons/logo.png"
+                        alt="Logo"
+                        width={24}
+                        height={24}
+                    />
                     <p>DevEvent</p>
-                </link>
+                </Link>
                 <ul>
                     <Link href="/">Home</Link>
                     <Link href="/">Events</Link>
