@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import BookingCard, { BookingItem } from "@/components/BookingCard";
 
 type Status = "loading" | "success" | "error";
@@ -30,7 +31,7 @@ const BookingsPage = () => {
                 setStatus("success");
             } catch {
                 if (!active) return;
-                setError("Network error. Please try again.");
+                setError("Network error while loading bookings. Please try again.");
                 setStatus("error");
             }
         };
@@ -42,30 +43,73 @@ const BookingsPage = () => {
         };
     }, []);
 
+    // Helper to handle client-side booking cancellation updates
+    const handleBookingCancelled = (bookingId: string) => {
+        setBookings((prev) => prev.filter((item) => item._id !== bookingId));
+    };
+
     return (
-        <section>
-            <h3>All Bookings</h3>
-
-            <div className="mt-10">
-                {status === "loading" && (
-                    <p className="text-light-200">Loading bookings...</p>
-                )}
-
-                {status === "error" && (
-                    <p className="text-red-400">{error}</p>
-                )}
-
-                {status === "success" && bookings.length === 0 && (
-                    <p className="text-light-200">
-                        No bookings yet. Book an event to see it here.
+        <section className="py-8">
+            <div className="flex items-center justify-between">
+                <div>
+                    <h1 className="text-3xl font-bold tracking-tight">My Bookings</h1>
+                    <p className="text-sm text-muted-foreground mt-1">
+                        View and manage all your registered event tickets
                     </p>
+                </div>
+            </div>
+
+            <div className="mt-8">
+                {/* Loading State: Skeleton Grid */}
+                {status === "loading" && (
+                    <div className="events grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                        {[1, 2, 3].map((n) => (
+                            <div
+                                key={n}
+                                className="h-[280px] w-full animate-pulse rounded-xl border border-border/50 bg-card/50 p-6"
+                            />
+                        ))}
+                    </div>
                 )}
 
+                {/* Error State */}
+                {status === "error" && (
+                    <div className="rounded-xl border border-red-500/20 bg-red-500/10 p-6 text-center text-red-400">
+                        <p>{error}</p>
+                        <button
+                            onClick={() => window.location.reload()}
+                            className="mt-4 rounded-lg bg-red-500/20 px-4 py-2 text-xs font-semibold hover:bg-red-500/30 transition-colors"
+                        >
+                            Retry
+                        </button>
+                    </div>
+                )}
+
+                {/* Empty State */}
+                {status === "success" && bookings.length === 0 && (
+                    <div className="rounded-xl border border-border bg-card/40 p-12 text-center">
+                        <h3 className="text-xl font-semibold">No bookings found</h3>
+                        <p className="mt-2 text-sm text-muted-foreground">
+                            You haven't registered for any tech events yet.
+                        </p>
+                        <Link
+                            href="/events"
+                            className="mt-6 inline-block rounded-lg bg-primary px-6 py-2.5 text-sm font-bold text-primary-foreground hover:opacity-90 transition-opacity"
+                        >
+                            Explore Events
+                        </Link>
+                    </div>
+                )}
+
+                {/* Success State with Items */}
                 {status === "success" && bookings.length > 0 && (
-                    <ul className="events">
+                    <ul className="events grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
                         {bookings.map((booking) => (
                             <li key={booking._id}>
-                                <BookingCard booking={booking} />
+                                <BookingCard
+                                    booking={booking}
+                                    onCancel={() => handleBookingCancelled(booking._id)}
+                                />
                             </li>
                         ))}
                     </ul>

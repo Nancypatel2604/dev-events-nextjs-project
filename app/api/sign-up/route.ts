@@ -1,148 +1,125 @@
+// app/api/sign-up/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
-import connectDB from "@/database/mongoose";
-import User from "@/database/User";
+import { connectToDatabase, User } from "@/database";
 import { signUpSchema } from "@/app/schemas/signUpSchema";
 import { sendVerificationEmail } from "@/lib/mail";
 import { generateOTP } from "@/lib/otp";
 
-const verifyCode = generateOTP();
-
 export async function POST(req: NextRequest) {
     try {
-        await connectDB();
-
+        await connectToDatabase();
         const body = await req.json();
 
+        // Safely validate input data against Zod
         const parsed = signUpSchema.safeParse(body);
 
         if (!parsed.success) {
             return NextResponse.json(
                 {
                     success: false,
-                    message: parsed.error.issues[0].message,
+                    message: parsed.error.issues[0]?.message || "Invalid input data",
                 },
-                {
-                    status: 400,
-                }
+                { status: 400 }
             );
         }
 
-        const username = parsed.data.username.trim().toLowerCase();
-        const email = parsed.data.email.trim().toLowerCase();
-        const password = parsed.data.password;
+        const { username, email, password } = parsed.data;
+
+        // Normalize email
+        const normalizedEmail = email.toLowerCase().trim();
 
         // Check if username already exists
         const existingUsername = await User.findOne({ username });
-
         if (existingUsername) {
             return NextResponse.json(
-                {
-                    success: false,
-                    message: "Username is already taken.",
-                },
-                {
-                    status: 409,
-                }
+                { success: false, message: "Username is already taken." },
+                { status: 400 }
             );
         }
 
         // Check if email already exists
-        const existingEmail = await User.findOne({ email });
+        const existingUserByEmail = await User.findOne({ email: normalizedEmail });
 
-        if (existingEmail) {
-            return NextResponse.json(
-                {
-                    success: false,
-                    message: existingEmail.isVerified
-                        ? "Email is already registered."
-                        : "Email exists but is not verified. Please verify your email.",
-                },
-                {
-                    status: 409,
+        if (existingUserByEmail) {
+            if (existingUserByEmail.isVerified) {
+                return NextResponse.json(
+                    { success: false, message: "Email is already registered and verified." },
+                    { status: 400 }
+                );
+            } else {
+                // Generate OTP for email verification
+                const verifyCode = generateOTP();
+                const hashedVerifyCode = await bcrypt.hash(verifyCode, 10);
+
+                // Pass plain-text password — Mongoose pre("save") hook will hash it
+                existingUserByEmail.password = password;
+                existingUserByEmail.verifyCode = hashedVerifyCode;
+                existingUserByEmail.verifyCodeExpiry = new Date(Date.now() + 10 * 60 * 1000);
+
+                await existingUserByEmail.save();
+
+                const emailResult = await sendVerificationEmail(normalizedEmail, verifyCode);
+
+                if (!emailResult.success) {
+                    return NextResponse.json(
+                        { success: false, message: "Failed to send verification email. Please try again." },
+                        { status: 500 }
+                    );
                 }
-            );
+
+                return NextResponse.json(
+                    {
+                        success: true,
+                        message: "Account details updated. Please verify your email with the new code.",
+                    },
+                    { status: 200 }
+                );
+            }
         }
 
-        // Hash password
-        const hashedPassword = await bcrypt.hash(password, 12);
-
-        // Generate 6-digit OTP
-        const verifyCode = Math.floor(
-            100000 + Math.random() * 900000
-        ).toString();
-
-        // Hash OTP before storing in DB
+        // Generate plain text OTP for the email & hash it for MongoDB
+        const verifyCode = generateOTP();
         const hashedVerifyCode = await bcrypt.hash(verifyCode, 10);
 
-        // OTP expiry
-        const OTP_EXPIRY_MINUTES = Number(
-            process.env.OTP_EXPIRY_MINUTES ?? 10
-        );
+        // Send email FIRST before creating database record
+        const emailResult = await sendVerificationEmail(normalizedEmail, verifyCode);
 
-        const verifyCodeExpiry = new Date(
-            Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000
-        );
-
-        // Create new user
-        const newUser = await User.create({
-            username,
-            email,
-            password: hashedPassword,
-
-            isVerified: false,
-
-            verifyCode: hashedVerifyCode,
-            verifyCodeExpiry,
-            lastVerificationEmailSent: new Date()
-        });
-
-        // Send verification email
-        const emailResponse = await sendVerificationEmail(
-            email,
-            verifyCode
-        );
-
-        // Delete user if email fails
-        if (!emailResponse.success) {
-            await User.deleteOne({ _id: newUser._id });
-
+        if (!emailResult.success) {
             return NextResponse.json(
                 {
                     success: false,
-                    message:
-                        "Failed to send verification email. Please try again.",
+                    message: "Failed to send verification email. Please try again.",
                 },
-                {
-                    status: 500,
-                }
+                { status: 500 }
             );
         }
+
+        // Pass plain text password — UserSchema.pre("save") in User.ts will hash it once
+        const newUser = new User({
+            username,
+            email: normalizedEmail,
+            password, // 👈 Do not double-hash here
+            verifyCode: hashedVerifyCode,
+            verifyCodeExpiry: new Date(Date.now() + 10 * 60 * 1000),
+            isVerified: false,
+            lastVerificationEmailSent: new Date(),
+        });
+
+        await newUser.save();
 
         return NextResponse.json(
             {
                 success: true,
-                message:
-                    "Account created successfully. Please verify your email.",
-                data: {
-                    email: newUser.email,
-                },
+                message: "User registered successfully! Please verify your email.",
             },
-            {
-                status: 201,
-            }
+            { status: 201 }
         );
     } catch (error) {
         console.error("SIGN UP ERROR:", error);
-
         return NextResponse.json(
-            {
-                success: false,
-                message: "Internal server error.",
-            },
-            {
-                status: 500,
-            }
+            { success: false, message: "Internal server error." },
+            { status: 500 }
         );
     }
 }

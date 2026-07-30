@@ -1,30 +1,42 @@
+// app/api/bookings/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { isValidObjectId } from "mongoose";
-import connectDB from "@/lib/mongodb";
-import Booking from "@/database/booking.model";
-// Importing the Event model guarantees its schema is registered with Mongoose
-// before we attempt to `.populate("eventId")` below.
-import "@/database/event.model";
+import { getServerSession } from "next-auth/next";
 
-// Basic RFC-5322-ish email pattern, kept in sync with the Booking schema.
+import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import connectDB from "@/database/mongoose";
+import Booking from "@/database/booking.model";
+import Event from "@/database/event.model";
+import { sendBookingConfirmationEmail } from "@/lib/mail";
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/**
- * POST /api/bookings
- *
- * Creates a new booking for the given `eventId` and `email`.
- * Validates the payload, rejects duplicate bookings for the same
- * event/email pair and returns appropriate HTTP status codes.
- */
 export async function POST(req: NextRequest) {
     try {
-        let body: unknown;
+        // 1. Enforce Authentication Check
+        const session = await getServerSession(authOptions);
 
+        if (!session || !session.user) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    message: "You must be signed in to book an event.",
+                },
+                { status: 401 }
+            );
+        }
+
+        // Extract logged-in user ID (if available from NextAuth token/session)
+        const userId = (session.user as { _id?: string; id?: string })?._id ||
+            (session.user as { _id?: string; id?: string })?.id;
+
+        // 2. Parse Request Body
+        let body: unknown;
         try {
             body = await req.json();
         } catch {
             return NextResponse.json(
-                { message: "Invalid JSON body" },
+                { success: false, message: "Invalid JSON body" },
                 { status: 400 }
             );
         }
@@ -35,112 +47,150 @@ export async function POST(req: NextRequest) {
             email?: unknown;
         };
 
-        // Validate the eventId.
+        // 3. Validate Payload Inputs
         if (typeof eventId !== "string" || !isValidObjectId(eventId)) {
             return NextResponse.json(
-                { message: "A valid 'eventId' is required" },
+                { success: false, message: "A valid 'eventId' is required" },
                 { status: 400 }
             );
         }
         if (typeof name !== "string" || name.trim().length === 0) {
             return NextResponse.json(
-                { message: "Name is required" },
+                { success: false, message: "Name is required" },
                 { status: 400 }
             );
         }
-        // Validate the email.
         if (typeof email !== "string" || !EMAIL_REGEX.test(email.trim())) {
             return NextResponse.json(
-                { message: "A valid 'email' address is required" },
+                { success: false, message: "A valid 'email' address is required" },
                 { status: 400 }
             );
         }
 
         const normalizedEmail = email.trim().toLowerCase();
+        const trimmedName = name.trim();
 
         await connectDB();
 
-        // Application-level duplicate check for a friendly error message.
-        const existing = await Booking.findOne({
+        // 4. Verify Event Existence
+        const eventDoc = await Event.findById(eventId);
+
+        if (!eventDoc) {
+            return NextResponse.json(
+                { success: false, message: "Event not found" },
+                { status: 404 }
+            );
+        }
+
+        // 5. DATE CHECK: Verify if the event has already completed
+        if (eventDoc.date) {
+            const eventCutoff = new Date(eventDoc.date);
+            // Set cutoff time to 23:59:59 so bookings stay open for the whole day of the event
+            eventCutoff.setHours(23, 59, 59, 999);
+
+            if (!isNaN(eventCutoff.getTime()) && eventCutoff < new Date()) {
+                return NextResponse.json(
+                    {
+                        success: false,
+                        message: "This event has already taken place. Bookings are closed.",
+                    },
+                    { status: 400 }
+                );
+            }
+        }
+
+        // 6. Verify Seat Availability
+        const bookedSeats = eventDoc.bookedSeats ?? 0;
+        const totalSeats = eventDoc.totalSeats ?? 100;
+
+        if (bookedSeats >= totalSeats) {
+            return NextResponse.json(
+                { success: false, message: "This event is fully booked." },
+                { status: 400 }
+            );
+        }
+
+        // 7. Check Duplicate Booking
+        const existingBooking = await Booking.findOne({
             eventId,
-            name: name.trim(),
             email: normalizedEmail,
         }).lean();
 
-        if (existing) {
+        if (existingBooking) {
             return NextResponse.json(
-                { message: "You have already booked this event with this email" },
+                { success: false, message: "You have already booked this event with this email" },
                 { status: 409 }
             );
         }
 
+        // 8. Atomic Increment of Booked Seats
+        const updatedEvent = await Event.findOneAndUpdate(
+            {
+                _id: eventId,
+                $or: [
+                    { bookedSeats: { $lt: totalSeats } },
+                    { bookedSeats: { $exists: false } },
+                ],
+            },
+            { $inc: { bookedSeats: 1 } },
+            { returnDocument: "after" }
+        );
+
+        if (!updatedEvent) {
+            return NextResponse.json(
+                { success: false, message: "Event seats sold out during processing" },
+                { status: 400 }
+            );
+        }
+
+        // 9. Create Booking Record (Attaching userId if available)
         const booking = await Booking.create({
             eventId,
-            name: name.trim(),
+            userId: userId || undefined,
+            name: trimmedName,
             email: normalizedEmail,
         });
 
+        // 10. Send Confirmation Email (Non-blocking)
+        try {
+            await sendBookingConfirmationEmail(normalizedEmail, {
+                eventTitle: updatedEvent.title,
+                quantity: 1,
+                totalPrice: updatedEvent.price,
+                bookingId: booking._id.toString(),
+                date: updatedEvent.date,
+                location: updatedEvent.location,
+            });
+        } catch (mailError) {
+            console.error("Failed to send booking confirmation email:", mailError);
+        }
+
         return NextResponse.json(
-            { message: "Booking created successfully", booking },
+            {
+                success: true,
+                message: "Booking created successfully",
+                booking,
+            },
             { status: 201 }
         );
     } catch (error) {
-        // Handle the race condition where the unique index rejects a duplicate
-        // that slipped past the findOne check above.
         if (
             error instanceof Error &&
             "code" in error &&
             (error as { code?: number }).code === 11000
         ) {
             return NextResponse.json(
-                { message: "You have already booked this event with this email" },
+                { success: false, message: "You have already booked this event with this email" },
                 { status: 409 }
             );
         }
 
-        // Surface schema/validation errors as 400s.
-        if (error instanceof Error && error.name === "ValidationError") {
-            return NextResponse.json(
-                { message: "Validation failed", error: error.message },
-                { status: 400 }
-            );
-        }
+        console.error("FAILED TO CREATE BOOKING:", error);
 
-        console.error("Failed to create booking:", error);
         return NextResponse.json(
             {
+                success: false,
                 message: "Failed to create booking",
-                error: error instanceof Error ? error.message : "Unknown error",
-            },
-            { status: 500 }
-        );
-    }
-}
-
-/**
- * GET /api/bookings
- *
- * Returns all bookings, newest first, with their referenced event
- * details populated.
- */
-export async function GET() {
-    try {
-        await connectDB();
-
-        const bookings = await Booking.find()
-            .populate("eventId")
-            .sort({ createdAt: -1 })
-            .lean();
-
-        return NextResponse.json(
-            { message: "Bookings fetched successfully", bookings },
-            { status: 200 }
-        );
-    } catch (error) {
-        console.error("Failed to fetch bookings:", error);
-        return NextResponse.json(
-            {
-                message: "Failed to fetch bookings",
                 error: error instanceof Error ? error.message : "Unknown error",
             },
             { status: 500 }

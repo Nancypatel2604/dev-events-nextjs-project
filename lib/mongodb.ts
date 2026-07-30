@@ -1,68 +1,70 @@
 import mongoose, { Mongoose } from "mongoose";
 
-// The MongoDB connection string is read from the environment so that
-// credentials are never hard-coded into the source.
-const MONGODB_URI = process.env.MONGODB_URI;
-
-if (!MONGODB_URI) {
-    throw new Error(
-        "Please define the MONGODB_URI environment variable inside .env.local"
-    );
-}
-
 /**
- * Shape of the object we keep on the Node.js global scope.
- * `conn` holds the active connection once it has been established,
- * while `promise` holds the in-flight connection promise so that
- * concurrent callers reuse the same connection attempt.
+ * Shape of the object cached on the Node.js global scope to survive hot reloads.
  */
 interface MongooseCache {
     conn: Mongoose | null;
     promise: Promise<Mongoose> | null;
 }
 
-/**
- * In development, Next.js clears the module cache on every hot reload.
- * Without caching, this would open a brand-new database connection on
- * each reload and quickly exhaust the connection pool. To avoid that,
- * we store the cache on the global object, which survives hot reloads.
- */
 declare global {
     // eslint-disable-next-line no-var
     var mongooseCache: MongooseCache | undefined;
 }
 
+// Global cache instantiation across Next.js app lifecycles
 const cached: MongooseCache =
     global.mongooseCache ?? (global.mongooseCache = { conn: null, promise: null });
 
 /**
- * Connects to MongoDB using Mongoose and returns the connection.
- *
- * The connection (and its promise) is cached, so repeated calls return
- * the already-established connection instead of creating a new one.
+ * Connects to MongoDB with connection reuse and pool management.
  */
 async function connectToDatabase(): Promise<Mongoose> {
-    // Reuse an existing connection if we already have one.
-    if (cached.conn) {
+    const MONGODB_URI = process.env.MONGODB_URI;
+
+    if (!MONGODB_URI) {
+        throw new Error(
+            "FATAL: Please define the MONGODB_URI environment variable inside .env.local"
+        );
+    }
+
+    // 1. Reuse connection if active and fully connected (readyState === 1)
+    if (cached.conn && mongoose.connection.readyState === 1) {
         return cached.conn;
     }
 
-    // If a connection attempt is already underway, reuse its promise.
+    // 2. Clear stale cache if connection was disconnected or lost
+    if (cached.conn && mongoose.connection.readyState !== 1) {
+        cached.conn = null;
+        cached.promise = null;
+    }
+
+    // 3. Initiate new connection if no promise exists
     if (!cached.promise) {
-        const options = {
-            // Fail fast instead of buffering commands when disconnected.
-            bufferCommands: false,
+        const opts = {
+            bufferCommands: false, // Fail fast if driver is disconnected
+            maxPoolSize: 10, // Maintain up to 10 socket connections per lambda/container
+            serverSelectionTimeoutMS: 5000, // Keep trying to send operations for 5 seconds
+            socketTimeoutMS: 45000, // Close sockets after 45 seconds of inactivity
         };
 
         cached.promise = mongoose
-            .connect(MONGODB_URI as string, options)
-            .then((mongooseInstance) => mongooseInstance);
+            .connect(MONGODB_URI, opts)
+            .then((mongooseInstance) => {
+                console.log("MongoDB connection established successfully");
+                return mongooseInstance;
+            })
+            .catch((error) => {
+                console.error("MongoDB connection failed:", error);
+                cached.promise = null; // Clear failed promise so retries can occur
+                throw error;
+            });
     }
 
     try {
         cached.conn = await cached.promise;
     } catch (error) {
-        // Reset the promise so the next call can retry the connection.
         cached.promise = null;
         throw error;
     }

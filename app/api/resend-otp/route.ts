@@ -7,8 +7,6 @@ import User from "@/database/User";
 import { sendVerificationEmail } from "@/lib/mail";
 import { generateOTP } from "@/lib/otp";
 
-const verifyCode = generateOTP();
-
 const resendSchema = z.object({
     email: z
         .string()
@@ -28,11 +26,9 @@ export async function POST(req: NextRequest) {
             return NextResponse.json(
                 {
                     success: false,
-                    message: parsed.error.issues[0].message,
+                    message: parsed.error.issues[0]?.message || "Invalid email address",
                 },
-                {
-                    status: 400,
-                }
+                { status: 400 }
             );
         }
 
@@ -46,9 +42,7 @@ export async function POST(req: NextRequest) {
                     success: false,
                     message: "No account found with this email.",
                 },
-                {
-                    status: 404,
-                }
+                { status: 404 }
             );
         }
 
@@ -58,74 +52,54 @@ export async function POST(req: NextRequest) {
                     success: false,
                     message: "Your email is already verified.",
                 },
-                {
-                    status: 400,
-                }
+                { status: 400 }
             );
         }
 
-        // Prevent OTP spam
+        // Prevent OTP spam / Rate Limiting (60-second cooldown)
         const COOLDOWN_SECONDS = 60;
 
-        if (
-            user.lastVerificationEmailSent &&
-            Date.now() -
-            new Date(user.lastVerificationEmailSent).getTime() <
-            COOLDOWN_SECONDS * 1000
-        ) {
-            return NextResponse.json(
-                {
-                    success: false,
-                    message: `Please wait ${COOLDOWN_SECONDS} seconds before requesting another OTP.`,
-                },
-                {
-                    status: 429,
-                }
+        if (user.lastVerificationEmailSent) {
+            const timeElapsedInSeconds = Math.floor(
+                (Date.now() - new Date(user.lastVerificationEmailSent).getTime()) / 1000
             );
+
+            if (timeElapsedInSeconds < COOLDOWN_SECONDS) {
+                const remainingSeconds = COOLDOWN_SECONDS - timeElapsedInSeconds;
+                return NextResponse.json(
+                    {
+                        success: false,
+                        message: `Please wait ${remainingSeconds} seconds before requesting another code.`,
+                    },
+                    { status: 429 }
+                );
+            }
         }
 
-        // Generate OTP
-        const verifyCode = Math.floor(
-            100000 + Math.random() * 900000
-        ).toString();
+        // Generate fresh OTP & Hash
+        const verifyCode = generateOTP();
+        const hashedVerifyCode = await bcrypt.hash(verifyCode, 10);
 
-        // Hash OTP
-        const hashedVerifyCode = await bcrypt.hash(
-            verifyCode,
-            10
-        );
-
-        // OTP Expiry
-        const OTP_EXPIRY_MINUTES = Number(
-            process.env.OTP_EXPIRY_MINUTES ?? 10
-        );
+        const OTP_EXPIRY_MINUTES = Number(process.env.OTP_EXPIRY_MINUTES ?? 10);
 
         // Send Email First
-        const emailResponse = await sendVerificationEmail(
-            email,
-            verifyCode
-        );
+        const emailResponse = await sendVerificationEmail(email, verifyCode);
 
         if (!emailResponse.success) {
             return NextResponse.json(
                 {
                     success: false,
-                    message:
-                        "Failed to send verification email. Please try again.",
+                    message: "Failed to send verification email. Please try again.",
                 },
-                {
-                    status: 500,
-                }
+                { status: 500 }
             );
         }
 
-        // Update Database ONLY after email is sent
+        // Update Database ONLY after email delivery succeeds
         user.verifyCode = hashedVerifyCode;
-
         user.verifyCodeExpiry = new Date(
             Date.now() + OTP_EXPIRY_MINUTES * 60 * 1000
         );
-
         user.lastVerificationEmailSent = new Date();
 
         await user.save();
@@ -133,12 +107,9 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
             {
                 success: true,
-                message:
-                    "A new verification code has been sent to your email.",
+                message: "A new verification code has been sent to your email.",
             },
-            {
-                status: 200,
-            }
+            { status: 200 }
         );
     } catch (error) {
         console.error("RESEND OTP ERROR:", error);
@@ -148,9 +119,7 @@ export async function POST(req: NextRequest) {
                 success: false,
                 message: "Internal server error.",
             },
-            {
-                status: 500,
-            }
+            { status: 500 }
         );
     }
 }

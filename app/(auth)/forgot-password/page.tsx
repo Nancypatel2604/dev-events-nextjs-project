@@ -7,8 +7,12 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 
-import { forgotPasswordSchema, type ForgotPasswordSchema } from "@/schemas/forgotPasswordSchema";
-import type { ApiResponse } from "@/types/ApiResponse";
+import {
+    forgotPasswordSchema,
+    type ForgotPasswordInput,
+} from "@/app/schemas/resetPasswordSchema";
+
+import type { ApiResponse } from "@/app/types/ApiResponse";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,14 +25,14 @@ export default function ForgotPasswordPage() {
         register,
         handleSubmit,
         formState: { errors },
-    } = useForm<ForgotPasswordSchema>({
+    } = useForm<ForgotPasswordInput>({
         resolver: zodResolver(forgotPasswordSchema),
         defaultValues: {
             email: "",
         },
     });
 
-    const onSubmit = async (values: ForgotPasswordSchema) => {
+    const onSubmit = async (values: ForgotPasswordInput) => {
         setLoading(true);
 
         try {
@@ -43,12 +47,12 @@ export default function ForgotPasswordPage() {
             const data: ApiResponse = await response.json();
 
             if (!response.ok) {
-                toast.error(data.message);
+                toast.error(data.message || "Failed to process request.");
                 return;
             }
 
             setEmailSent(true);
-            toast.success(data.message);
+            toast.success(data.message || "Reset link sent!");
         } catch (error) {
             console.error(error);
 
@@ -61,26 +65,28 @@ export default function ForgotPasswordPage() {
     };
 
     return (
-        <main className="auth-page">
-            <div className="auth-card">
+        <main className="auth-page flex min-h-screen items-center justify-center px-4">
+            <div className="auth-card w-full max-w-md rounded-2xl border border-white/10 bg-black/40 p-8 backdrop-blur-md">
 
                 {!emailSent ? (
                     <>
-                        <div className="auth-header">
-                            <h1>Forgot Password</h1>
-
-                            <p>
-                                Enter your registered email address and we'll
+                        <div className="auth-header mb-6 text-center">
+                            <h1 className="text-3xl font-bold">Forgot Password</h1>
+                            <p className="mt-2 text-sm text-gray-400">
+                                Enter your registered email address and we&apos;ll
                                 send you a password reset link.
                             </p>
                         </div>
 
                         <form
                             onSubmit={handleSubmit(onSubmit)}
-                            className="auth-form"
+                            className="auth-form space-y-6"
                         >
-                            <div className="form-group">
-                                <label htmlFor="email">
+                            <div className="form-group space-y-2">
+                                <label
+                                    htmlFor="email"
+                                    className="block font-medium text-gray-200"
+                                >
                                     Email Address
                                 </label>
 
@@ -90,10 +96,11 @@ export default function ForgotPasswordPage() {
                                     autoComplete="email"
                                     placeholder="Enter your email"
                                     {...register("email")}
+                                    className="transition-all"
                                 />
 
                                 {errors.email && (
-                                    <p className="form-error">
+                                    <p className="form-error text-sm text-red-500">
                                         {errors.email.message}
                                     </p>
                                 )}
@@ -115,25 +122,25 @@ export default function ForgotPasswordPage() {
                             </Button>
                         </form>
 
-                        <p className="auth-footer">
+                        <p className="auth-footer mt-6 text-center text-sm text-gray-400">
                             Remember your password?{" "}
-                            <Link href="/sign-in">
+                            <Link href="/sign-in" className="font-semibold text-cyan-400 hover:underline">
                                 Sign In
                             </Link>
                         </p>
                     </>
                 ) : (
-                    <div className="success-state">
-                        <Mail className="success-icon" />
+                    <div className="success-state flex flex-col items-center text-center">
+                        <Mail className="success-icon mb-4 h-12 w-12 text-cyan-400" />
 
-                        <h2>Check your inbox</h2>
+                        <h2 className="text-2xl font-bold">Check your inbox</h2>
 
-                        <p>
+                        <p className="mt-2 mb-6 text-sm text-gray-400">
                             If an account exists with this email address,
-                            we've sent a password reset link.
+                            we&apos;ve sent a password reset link.
                         </p>
 
-                        <Link href="/sign-in">
+                        <Link href="/sign-in" className="w-full">
                             <Button className="w-full">
                                 Back to Sign In
                             </Button>

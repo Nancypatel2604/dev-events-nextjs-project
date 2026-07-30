@@ -90,8 +90,10 @@ export default function SignUpPage() {
         try {
             const response = await axios.post<ApiResponse>('/api/sign-up', data);
 
-            toast.success(response.data.message || 'Account created successfully!');
-            router.replace('/events')
+            toast.success(response.data.message || 'Account created! Please verify your email.');
+
+            // Redirect to verify-email page with encoded email
+            router.replace(`/verify-email?email=${encodeURIComponent(data.email)}`);
         } catch (error) {
             const axiosError = error as AxiosError<ApiResponse>;
 

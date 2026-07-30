@@ -1,171 +1,146 @@
-'use client';
+"use client";
 
-import { zodResolver } from '@hookform/resolvers/zod';
-import { useForm } from 'react-hook-form';
-import { z } from 'zod';
-import Link from 'next/link';
-import { useState } from 'react';
-import { toast } from 'sonner';
-import { useRouter } from 'next/navigation';
-import axios, { AxiosError } from 'axios';
-import { Loader2 } from 'lucide-react';
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { Eye, EyeOff, Loader2, LogIn } from "lucide-react";
+import { toast } from "sonner";
 
-import { signInSchema } from '@/app/schemas/signInSchema';
-import { ApiResponse } from '@/app/types/ApiResponse';
-
-import { Input } from '@/components/ui/input';
-import { Button } from '@/components/ui/button';
-
-type SignInData = z.infer<typeof signInSchema>;
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 export default function SignInPage() {
     const router = useRouter();
-    const [isSubmitting, setIsSubmitting] = useState(false);
 
-    const {
-        register,
-        handleSubmit,
-        formState: { errors, touchedFields },
-    } = useForm<SignInData>({
-        resolver: zodResolver(signInSchema),
-        mode: 'onTouched',
-        defaultValues: {
-            emailOrUsername: '',
-            password: '',
-        },
-    });
+    const [identifier, setIdentifier] = useState("");
+    const [password, setPassword] = useState("");
+    const [showPassword, setShowPassword] = useState(false);
+    const [loading, setLoading] = useState(false);
 
-    const onSubmit = async (data: SignInData) => {
-        setIsSubmitting(true);
+    const handleSubmit = async (e: React.FormEvent) => {
+        e.preventDefault();
+
+        if (!identifier.trim() || !password) {
+            toast.error("Please enter your email/username and password.");
+            return;
+        }
+
+        setLoading(true);
 
         try {
-            const response = await axios.post<ApiResponse>('/api/sign-in', data);
+            const response = await fetch("/api/sign-in", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify({
+                    identifier: identifier.trim(),
+                    password,
+                }),
+            });
 
-            toast.success(response.data.message || 'Signed in successfully!');
-            router.replace('/events')
-        } catch (error) {
-            const axiosError = error as AxiosError<ApiResponse>;
+            const data = await response.json();
 
-            toast.error(
-                axiosError.response?.data.message ??
-                'Failed to sign in. Please check your credentials.'
-            );
+            if (!response.ok) {
+                toast.error(data.message || "Invalid credentials.");
+                return;
+            }
+
+            toast.success(data.message || "Signed in successfully!");
+
+            // Redirect to /events and refresh session state
+            setTimeout(() => {
+                router.push("/events");
+                router.refresh();
+            }, 1000);
+        } catch {
+            toast.error("Something went wrong. Please try again.");
         } finally {
-            setIsSubmitting(false);
+            setLoading(false);
         }
     };
 
     return (
-        <div className="flex min-h-screen items-center justify-center px-4">
-            <div className="w-full max-w-md rounded-2xl border border-white/10 bg-black/40 p-8 backdrop-blur-md">
-                <h1 className="mb-2 text-center text-4xl font-bold">Welcome Back</h1>
-                <p className="mb-8 text-center text-gray-400">
-                    Sign in to manage your events and bookings.
-                </p>
+        <main className="flex min-h-screen items-center justify-center p-4">
+            <div className="w-full max-w-md space-y-6 rounded-xl border border-border p-6 shadow-lg bg-card text-card-foreground">
+                <div className="text-center space-y-2">
+                    <div className="mx-auto w-12 h-12 bg-primary/10 text-primary rounded-full flex items-center justify-center">
+                        <LogIn className="w-6 h-6" />
+                    </div>
+                    <h1 className="text-2xl font-bold">Sign In</h1>
+                    <p className="text-sm text-muted-foreground">
+                        Enter your email or username to access your account
+                    </p>
+                </div>
 
-                <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-                    {/* Email or Username */}
-                    <div>
-                        <label
-                            className={`mb-2 block font-medium ${
-                                errors.emailOrUsername
-                                    ? 'text-red-500'
-                                    : touchedFields.emailOrUsername && !errors.emailOrUsername
-                                        ? 'text-green-500'
-                                        : ''
-                            }`}
-                        >
+                <form onSubmit={handleSubmit} className="space-y-4">
+                    <div className="space-y-2">
+                        <label className="text-sm font-medium" htmlFor="identifier">
                             Email or Username
                         </label>
-
                         <Input
-                            placeholder="Enter email or username"
-                            {...register('emailOrUsername')}
-                            className={`transition-all ${
-                                errors.emailOrUsername
-                                    ? 'border-red-500 placeholder:text-red-400 focus-visible:ring-red-500'
-                                    : touchedFields.emailOrUsername && !errors.emailOrUsername
-                                        ? 'border-green-500 focus-visible:ring-green-500'
-                                        : ''
-                            }`}
+                            id="identifier"
+                            type="text"
+                            placeholder="name@example.com or username"
+                            value={identifier}
+                            onChange={(e) => setIdentifier(e.target.value)}
+                            disabled={loading}
+                            required
                         />
-
-                        {errors.emailOrUsername && (
-                            <p className="mt-2 text-sm text-red-500">
-                                {errors.emailOrUsername.message}
-                            </p>
-                        )}
                     </div>
 
-                    {/* Password */}
-                    <div>
-                        <div className="mb-2 flex items-center justify-between">
-                            <label
-                                className={`font-medium ${
-                                    errors.password
-                                        ? 'text-red-500'
-                                        : touchedFields.password && !errors.password
-                                            ? 'text-green-500'
-                                            : ''
-                                }`}
-                            >
+                    <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                            <label className="text-sm font-medium" htmlFor="password">
                                 Password
                             </label>
                             <Link
                                 href="/forgot-password"
-                                className="text-sm text-cyan-400 hover:underline"
+                                className="text-xs text-primary hover:underline"
                             >
                                 Forgot password?
                             </Link>
                         </div>
-
-                        <Input
-                            type="password"
-                            placeholder="Enter your password"
-                            {...register('password')}
-                            className={`transition-all ${
-                                errors.password
-                                    ? 'border-red-500 placeholder:text-red-400 focus-visible:ring-red-500'
-                                    : touchedFields.password && !errors.password
-                                        ? 'border-green-500 focus-visible:ring-green-500'
-                                        : ''
-                            }`}
-                        />
-
-                        {errors.password && (
-                            <p className="mt-2 text-sm text-red-500">
-                                {errors.password.message}
-                            </p>
-                        )}
+                        <div className="relative">
+                            <Input
+                                id="password"
+                                type={showPassword ? "text" : "password"}
+                                placeholder="••••••••"
+                                value={password}
+                                onChange={(e) => setPassword(e.target.value)}
+                                disabled={loading}
+                                required
+                            />
+                            <button
+                                type="button"
+                                onClick={() => setShowPassword((prev) => !prev)}
+                                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                tabIndex={-1}
+                            >
+                                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                            </button>
+                        </div>
                     </div>
 
-                    {/* Submit Button */}
-                    <Button
-                        type="submit"
-                        disabled={isSubmitting}
-                        className="w-full"
-                    >
-                        {isSubmitting ? (
+                    <Button type="submit" disabled={loading} className="w-full font-semibold">
+                        {loading ? (
                             <>
                                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                Signing In...
+                                Signing in...
                             </>
                         ) : (
-                            'Sign In'
+                            "Sign In"
                         )}
                     </Button>
                 </form>
 
-                <div className="mt-6 text-center text-sm text-gray-400">
-                    Don&apos;t have an account?{' '}
-                    <Link
-                        href="/sign-up"
-                        className="font-semibold text-cyan-400 hover:underline"
-                    >
+                <p className="text-center text-sm text-muted-foreground">
+                    Don&apos;t have an account?{" "}
+                    <Link href="/sign-up" className="text-primary font-medium hover:underline">
                         Sign Up
                     </Link>
-                </div>
+                </p>
             </div>
-        </div>
+        </main>
     );
 }

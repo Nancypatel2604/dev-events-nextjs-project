@@ -1,43 +1,81 @@
+// app/events/page.tsx
 import ExploreBtn from "@/components/ExploreBtn";
 import EventCard from "@/components/EventCard";
 import staticEvents from "@/lib/constants";
-import { IEvent } from "@/database";
-import {cacheLife} from "next/cache";
+import connectDB from "@/database/mongoose";
+import Event, { IEvent } from "@/database/event.model";
+import { cacheLife } from "next/cache";
 
-const page = async () => {
-    'use cache';
-    cacheLife('hours')
-    const response = await fetch("http://localhost:3000/api/events");
-    const data = await response.json();
+async function getDatabaseEvents(): Promise<IEvent[]> {
+    try {
+        await connectDB();
 
-    // Merge MongoDB events with static events
-    const events = [...staticEvents, ...data.events];
+        const events = await Event.find({ isPublished: { $ne: false } })
+            .sort({ date: 1 })
+            .lean();
+
+        // Serialize MongoDB BSON objects (_id, dates) for React Server Components
+        return JSON.parse(JSON.stringify(events));
+    } catch (error) {
+        console.error("Error fetching dynamic events from MongoDB:", error);
+        return [];
+    }
+}
+
+const EventsPage = async () => {
+    "use cache";
+    cacheLife("hours");
+
+    const apiEvents = await getDatabaseEvents();
+
+    // Deduplicate and merge dynamic events with static events safely
+    const eventsMap = new Map();
+
+    // 1. Load static fallback events first
+    staticEvents.forEach((evt: any) => {
+        if (evt.slug) eventsMap.set(evt.slug, evt);
+    });
+
+    // 2. Override or insert dynamic MongoDB events
+    apiEvents.forEach((evt: any) => {
+        if (evt.slug) eventsMap.set(evt.slug, evt);
+    });
+
+    const mergedEvents = Array.from(eventsMap.values());
 
     return (
-        <section>
-            <h1 className="text-center">
+        <section id="home" className="py-12">
+            <h1 className="text-center text-4xl font-extrabold sm:text-6xl">
                 The Hub for Every Dev <br /> Event You Can't Miss
             </h1>
 
-            <p className="text-center mt-5">
+            <p className="subheading">
                 Hackathons, Meetups, and Conferences, All in one Place
             </p>
 
-            <ExploreBtn />
+            <div className="mt-8 flex justify-center">
+                <ExploreBtn />
+            </div>
 
             <div className="mt-20 space-y-7">
-                <h3>Featured Events</h3>
+                <h3 className="text-2xl font-bold">Featured Events</h3>
 
-                <ul className="events">
-                    {events.map((event: IEvent) => (
-                        <li key={event.slug}>
-                            <EventCard {...event} />
-                        </li>
-                    ))}
-                </ul>
+                {mergedEvents.length > 0 ? (
+                    <ul className="events">
+                        {mergedEvents.map((event: any, index: number) => (
+                            <li key={event.slug || event._id || index}>
+                                <EventCard {...event} />
+                            </li>
+                        ))}
+                    </ul>
+                ) : (
+                    <div className="rounded-xl border border-border bg-card p-8 text-center text-muted-foreground">
+                        No events found at this time. Check back soon!
+                    </div>
+                )}
             </div>
         </section>
     );
 };
 
-export default page;
+export default EventsPage;
